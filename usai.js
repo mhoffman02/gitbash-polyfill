@@ -42,9 +42,393 @@ function loadEnv() {
   }
 }
 
+// System prompts cache
+let SYSTEM_PROMPTS_CACHE = null;
+const SYSTEM_PROMPTS_DIR = path.join(SCRIPT_DIR, 'system-prompts');
+
+// Parse frontmatter from system prompt file
+function parsePromptFrontmatter(fileContent) {
+  const match = fileContent.match(/<!--\s*([\s\S]*?)\s*-->/);
+  if (!match) return null;
+  
+  const metadata = {};
+  const lines = match[1].split('\n');
+  
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    
+    const colonIndex = trimmed.indexOf(':');
+    if (colonIndex === -1) continue;
+    
+    const key = trimmed.substring(0, colonIndex).trim();
+    const value = trimmed.substring(colonIndex + 1).trim();
+    
+    if (key === 'keywords' || key === 'extensions') {
+      metadata[key] = value.split(',').map(v => v.trim());
+    } else if (key === 'priority') {
+      metadata[key] = parseInt(value) || 50;
+    } else {
+      metadata[key] = value;
+    }
+  }
+  
+  return metadata;
+}
+
+// Load all system prompts from system-prompts directory
+function loadSystemPrompts() {
+  if (SYSTEM_PROMPTS_CACHE) return SYSTEM_PROMPTS_CACHE;
+  
+  const prompts = new Map();
+  
+  if (!fs.existsSync(SYSTEM_PROMPTS_DIR)) {
+    console.warn(`Warning: System prompts directory not found: ${SYSTEM_PROMPTS_DIR}`);
+    SYSTEM_PROMPTS_CACHE = prompts;
+    return prompts;
+  }
+  
+  try {
+    const files = fs.readdirSync(SYSTEM_PROMPTS_DIR);
+    
+    for (const file of files) {
+      if (!file.endsWith('.md')) continue;
+      
+      const filePath = path.join(SYSTEM_PROMPTS_DIR, file);
+      const promptName = file.replace(/\.md$/, '');
+      
+      try {
+        const content = fs.readFileSync(filePath, 'utf8');
+        const firstChunk = content.substring(0, 500);
+        const metadata = parsePromptFrontmatter(firstChunk);
+        
+        if (metadata && metadata.name) {
+          prompts.set(promptName, {
+            ...metadata,
+            filePath,
+            promptName
+          });
+        } else {
+          // No metadata or missing name, use filename as display name
+          prompts.set(promptName, {
+            name: promptName,
+            filePath,
+            promptName,
+            priority: 50
+          });
+        }
+      } catch (e) {
+        console.warn(`Warning: Could not load system prompt ${file}: ${e.message}`);
+      }
+    }
+  } catch (e) {
+    console.warn(`Warning: Could not read system prompts directory: ${e.message}`);
+  }
+  
+  SYSTEM_PROMPTS_CACHE = prompts;
+  return prompts;
+}
+
+// Load system prompt content (strips frontmatter)
+function loadSystemPromptContent(promptName) {
+  const prompts = loadSystemPrompts();
+  const metadata = prompts.get(promptName);
+  
+  if (!metadata) {
+    console.error(`Error: System prompt role '${promptName}' not found`);
+    const available = Array.from(prompts.keys());
+    if (available.length > 0) {
+      console.error('Available roles:', available.join(', '));
+    }
+    console.error('Use --list-prompts for details');
+    process.exit(1);
+  }
+  
+  try {
+    const content = fs.readFileSync(metadata.filePath, 'utf8');
+    // Strip HTML comment frontmatter
+    return content.replace(/<!--\s*[\s\S]*?\s*-->\s*/, '').trim();
+  } catch (e) {
+    console.error(`Error reading system prompt file: ${e.message}`);
+    process.exit(1);
+  }
+}
+
+// Detect system prompt based on code file extensions
+function detectSystemPrompt(codeFiles) {
+  if (!codeFiles || codeFiles.length === 0) return null;
+  
+  const prompts = loadSystemPrompts();
+  if (prompts.size === 0) return null;
+  
+  // Extract unique extensions from code files
+  const extensions = new Set();
+  for (const file of codeFiles) {
+    const ext = path.extname(file);
+    if (ext) extensions.add(ext);
+  }
+  
+  if (extensions.size === 0) return null;
+  
+  // Score each prompt based on extension matches
+  let bestPrompt = null;
+  let bestScore = 0;
+  
+  for (const [promptName, metadata] of prompts) {
+    if (!metadata.extensions || metadata.extensions.length === 0) continue;
+    
+    let matchCount = 0;
+    for (const ext of extensions) {
+      if (metadata.extensions.includes(ext)) {
+        matchCount++;
+      }
+    }
+    
+    if (matchCount > 0) {
+      const score = matchCount / extensions.size;
+      const priority = metadata.priority || 50;
+      
+      // Use priority as tiebreaker
+      if (score > bestScore || (score === bestScore && priority > (bestPrompt ? prompts.get(bestPrompt).priority : 0))) {
+        bestScore = score;
+        bestPrompt = promptName;
+      }
+    }
+  }
+  
+  return bestPrompt;
+}
+
+// Score prompts by keyword matching
+function scorePromptByKeywords(userPrompt) {
+  if (!userPrompt) return null;
+  
+  const prompts = loadSystemPrompts();
+  if (prompts.size === 0) return null;
+  
+  const userWords = userPrompt.toLowerCase().split(/\s+/);
+  
+  let bestPrompt = null;
+  let bestScore = 0;
+  
+  for (const [promptName, metadata] of prompts) {
+    if (!metadata.keywords || metadata.keywords.length === 0) continue;
+    
+    let matchCount = 0;
+    for (const keyword of metadata.keywords) {
+      const keywordLower = keyword.toLowerCase();
+      if (userWords.includes(keywordLower)) {
+        matchCount++;
+      }
+    }
+    
+    if (matchCount > 0) {
+      const score = matchCount / metadata.keywords.length;
+      const priority = metadata.priority || 50;
+      
+      if (score > bestScore || (score === bestScore && priority > (bestPrompt ? prompts.get(bestPrompt).priority : 0))) {
+        bestScore = score;
+        bestPrompt = promptName;
+      }
+    }
+  }
+  
+  return bestPrompt;
+}
+
+// List available system prompts
+function listSystemPrompts() {
+  console.log('Available System Prompts:');
+  console.log('─────────────────────────────────────────────────────────');
+  
+  const prompts = loadSystemPrompts();
+  
+  if (prompts.size === 0) {
+    console.log('No system prompts found in system-prompts/ directory');
+    process.exit(0);
+  }
+  
+  for (const [promptName, metadata] of prompts) {
+    console.log(`\n${promptName}`);
+    console.log(`  Name: ${metadata.name}`);
+    if (metadata.description) {
+      console.log(`  Description: ${metadata.description}`);
+    }
+    if (metadata.extensions && metadata.extensions.length > 0) {
+      console.log(`  Extensions: ${metadata.extensions.join(', ')}`);
+    }
+    if (metadata.keywords && metadata.keywords.length > 0) {
+      console.log(`  Keywords: ${metadata.keywords.join(', ')}`);
+    }
+  }
+  
+  console.log(`\nUse with: ${path.basename(process.argv[1])} -r <name> -c file.js -p "Review this code"`);
+  process.exit(0);
+}
+
+// Language mapping for code formatting
+const LANG_MAP = {
+  '.js': 'javascript',
+  '.mjs': 'javascript',
+  '.cjs': 'javascript',
+  '.ts': 'typescript',
+  '.py': 'python',
+  '.html': 'html',
+  '.htm': 'html',
+  '.css': 'css',
+  '.sh': 'bash',
+  '.bash': 'bash',
+  '.json': 'json',
+  '.xml': 'xml',
+  '.yaml': 'yaml',
+  '.yml': 'yaml',
+  '.md': 'markdown',
+  '.txt': 'text',
+  '.gs': 'javascript'
+};
+
+// Detect language from file extension
+function detectLanguage(filePath) {
+  const ext = path.extname(filePath).toLowerCase();
+  return LANG_MAP[ext] || 'text';
+}
+
+// Check if file is text (not binary)
+function isTextFile(filePath) {
+  try {
+    const buffer = fs.readFileSync(filePath);
+    const sample = buffer.slice(0, Math.min(1024, buffer.length));
+    
+    for (let i = 0; i < sample.length; i++) {
+      if (sample[i] === 0) return false;
+    }
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+// Format a single code file with header
+function formatCodeFile(filePath) {
+  const fileName = path.basename(filePath);
+  const language = detectLanguage(filePath);
+  const content = fs.readFileSync(filePath, 'utf8');
+  
+  return `---
+### File: ${fileName} (${language})
+\`\`\`${language}
+${content}
+\`\`\`
+`;
+}
+
+// Validate code files
+function validateCodeFiles(files) {
+  const MAX_FILE_SIZE = 1024 * 1024; // 1MB
+  const validFiles = [];
+  
+  for (const file of files) {
+    const resolvedPath = path.resolve(file);
+    
+    if (!fs.existsSync(resolvedPath)) {
+      console.error(`Error: Code file '${file}' not found`);
+      process.exit(1);
+    }
+    
+    const stats = fs.statSync(resolvedPath);
+    
+    if (stats.size === 0) {
+      console.warn(`Warning: File '${file}' is empty, skipping...`);
+      continue;
+    }
+    
+    if (stats.size > MAX_FILE_SIZE) {
+      console.error(`Error: File '${file}' exceeds 1MB limit (${(stats.size / 1024).toFixed(0)}KB)`);
+      process.exit(1);
+    }
+    
+    if (!isTextFile(resolvedPath)) {
+      console.error(`Error: File '${file}' appears to be binary, not text`);
+      process.exit(1);
+    }
+    
+    validFiles.push(resolvedPath);
+  }
+  
+  // Token estimation warning
+  if (validFiles.length > 0) {
+    const totalSize = validFiles.reduce((sum, file) => sum + fs.statSync(file).size, 0);
+    const estimatedTokens = Math.ceil(totalSize / 4);
+    
+    if (estimatedTokens > 8000) {
+      console.warn(`Warning: Combined files may exceed token limits (est. ${estimatedTokens} tokens)`);
+    }
+  }
+  
+  return validFiles;
+}
+
+// Build user prompt from code files, prompt file, and inline prompt
+function buildUserPrompt(config) {
+  let finalPrompt = '';
+  
+  // 1. Format code files if provided
+  if (config.codeFiles && config.codeFiles.length > 0) {
+    const validFiles = validateCodeFiles(config.codeFiles);
+    
+    if (validFiles.length > 0) {
+      finalPrompt += '# Code Review Request\n\n';
+      finalPrompt += 'The following files are uploaded for review/enhancement:\n\n';
+      
+      for (const file of validFiles) {
+        finalPrompt += formatCodeFile(file);
+      }
+      
+      finalPrompt += '\n';
+    }
+  }
+  
+  // 2. Append prompt file content
+  if (config.promptFile) {
+    if (!fs.existsSync(config.promptFile)) {
+      console.error(`Error: Prompt file '${config.promptFile}' not found`);
+      process.exit(1);
+    }
+    const fileContent = fs.readFileSync(config.promptFile, 'utf8');
+    if (finalPrompt) {
+      finalPrompt += '\n---\n\n' + fileContent;
+    } else {
+      finalPrompt = fileContent;
+    }
+  }
+  
+  // 3. Append inline prompt
+  if (config.userPrompt) {
+    if (finalPrompt) {
+      finalPrompt += '\n\n' + config.userPrompt;
+    } else {
+      finalPrompt = config.userPrompt;
+    }
+  }
+  
+  if (!finalPrompt) {
+    console.error('Error: No prompt provided. Use -p for inline prompt, -f for file-based prompt, or -c for code files.');
+    process.exit(1);
+  }
+  
+  return finalPrompt;
+}
+
 // Parse command-line arguments
 function parseArgs() {
   const args = process.argv.slice(2);
+  
+  // If no arguments, show help
+  if (args.length === 0) {
+    showHelp({ model: process.env.DEFAULT_MODEL || 'claude_4_5_sonnet', systemPrompt: process.env.DEFAULT_SYSTEM_PROMPT || 'You are a helpful assistant.' });
+    return null;
+  }
+  
   const config = {
     model: process.env.DEFAULT_MODEL || 'claude_4_5_sonnet',
     systemPrompt: process.env.DEFAULT_SYSTEM_PROMPT || 'You are a helpful assistant.',
@@ -54,7 +438,9 @@ function parseArgs() {
     maxTokens: process.env.DEFAULT_MAX_TOKENS || '',
     topP: process.env.DEFAULT_TOP_P || '',
     outputFile: '',
-    showJson: false
+    showJson: false,
+    codeFiles: [],
+    roleFile: ''
   };
 
   for (let i = 0; i < args.length; i++) {
@@ -63,6 +449,9 @@ function parseArgs() {
       case '--list-models':
         listModels();
         return null;
+      case '--list-prompts':
+        listSystemPrompts();
+        return null;
       case '-m':
       case '--model':
         config.model = args[++i];
@@ -70,6 +459,17 @@ function parseArgs() {
       case '-s':
       case '--system':
         config.systemPrompt = args[++i];
+        break;
+      case '-r':
+      case '--role':
+        config.roleFile = args[++i];
+        break;
+      case '-c':
+      case '--code':
+        // Collect all subsequent non-flag arguments as code files
+        while (i + 1 < args.length && !args[i + 1].startsWith('-')) {
+          config.codeFiles.push(args[++i]);
+        }
         break;
       case '-f':
       case '--file':
@@ -119,8 +519,12 @@ function showHelp(config) {
 
 Options:
   -l, --list-models          List all available models
+  --list-prompts             List all available system prompt roles
   -m, --model MODEL          Specify which model to use (default from .env: ${config.model})
-  -s, --system PROMPT        Set system prompt (default from .env: "${config.systemPrompt}")
+  -s, --system PROMPT        Set inline system prompt (overrides all other prompt options)
+  -r, --role NAME            Load system prompt from system-prompts/ directory
+                             Example: nodejs-architect, gas-architect
+  -c, --code FILES           Upload code files for review/enhancement (space-separated)
   -f, --file FILE            Read user prompt from file (concatenated before inline prompt)
   -p, --prompt PROMPT        Provide user prompt inline (appended after file prompt)
   -t, --temperature TEMP     Set temperature (0.0-2.0, default from .env or API default)
@@ -139,9 +543,19 @@ Configuration:
   Defaults are loaded from .env file. Command-line flags override .env settings.
   See .env.sample for available configuration options.
 
+System Prompt Priority (highest to lowest):
+  1. Explicit -s/--system inline prompt
+  2. Explicit -r/--role file selection
+  3. Auto-detect from -c/--code file extensions
+  4. Keyword match from -p/--prompt content
+  5. DEFAULT_SYSTEM_PROMPT from .env
+
 Examples:
   # List available models
   ${path.basename(process.argv[1])} --list-models
+
+  # List available system prompt roles
+  ${path.basename(process.argv[1])} --list-prompts
 
   # Simple inline prompt (uses defaults from .env)
   ${path.basename(process.argv[1])} -p "What is the capital of France?"
@@ -154,6 +568,27 @@ Examples:
 
   # Combine file and inline prompts
   ${path.basename(process.argv[1])} -f context.txt -p "Based on the above, what should I do?"
+
+  # Upload single code file for review
+  ${path.basename(process.argv[1])} -c app.js -p "Review for security issues"
+
+  # Upload multiple files with auto-detected system prompt
+  ${path.basename(process.argv[1])} -c src/auth.js src/db.js -p "Check for SQL injection vulnerabilities"
+
+  # Explicit role selection
+  ${path.basename(process.argv[1])} -r nodejs-architect -c server.js utils.js -p "Optimize performance"
+
+  # Auto-detect from file extension (.js → nodejs-architect)
+  ${path.basename(process.argv[1])} -c app.js utils.js -p "Review error handling"
+
+  # GAS files auto-detect (.gs → gas-architect)
+  ${path.basename(process.argv[1])} -c Code.gs Client.html -p "Review this GAS app"
+
+  # Override auto-detection with explicit role
+  ${path.basename(process.argv[1])} -r gas-architect -c api-client.js -p "Review GAS integration"
+
+  # Override everything with inline system prompt
+  ${path.basename(process.argv[1])} -s "You are a security expert." -c app.js -p "Find vulnerabilities"
 
   # Advanced options with temperature and max tokens
   ${path.basename(process.argv[1])} -m gemini-2.5-pro -t 0.7 -M 1000 -p "Explain quantum computing"
@@ -212,34 +647,56 @@ function makeRequest(config) {
     process.exit(1);
   }
 
-  // Build user prompt
-  let finalUserPrompt = '';
-  if (config.promptFile) {
-    if (!fs.existsSync(config.promptFile)) {
-      console.error(`Error: Prompt file '${config.promptFile}' not found`);
-      process.exit(1);
-    }
-    finalUserPrompt = fs.readFileSync(config.promptFile, 'utf8');
-  }
+  // Build user prompt from all sources
+  const finalUserPrompt = buildUserPrompt(config);
 
-  if (config.userPrompt) {
-    if (finalUserPrompt) {
-      finalUserPrompt += '\n\n' + config.userPrompt;
-    } else {
-      finalUserPrompt = config.userPrompt;
+  // System prompt resolution (priority order)
+  let systemPromptSource = 'default (.env)';
+  let finalSystemPrompt = config.systemPrompt; // Default from .env
+
+  // 1. Explicit inline system prompt (highest priority)
+  if (config.systemPrompt !== process.env.DEFAULT_SYSTEM_PROMPT) {
+    systemPromptSource = 'custom (inline)';
+    // Already set to config.systemPrompt
+  }
+  // 2. Explicit role file selection
+  else if (config.roleFile) {
+    const content = loadSystemPromptContent(config.roleFile);
+    const prompts = loadSystemPrompts();
+    const metadata = prompts.get(config.roleFile);
+    finalSystemPrompt = content;
+    systemPromptSource = `${metadata.name} (role: ${config.roleFile})`;
+  }
+  // 3. Auto-detection from code files
+  else if (config.codeFiles && config.codeFiles.length > 0) {
+    const detected = detectSystemPrompt(config.codeFiles);
+    if (detected) {
+      const content = loadSystemPromptContent(detected);
+      const prompts = loadSystemPrompts();
+      const metadata = prompts.get(detected);
+      finalSystemPrompt = content;
+      const firstExt = path.extname(config.codeFiles[0]);
+      systemPromptSource = `${metadata.name} (auto-detected from ${firstExt} files)`;
     }
   }
-
-  if (!finalUserPrompt) {
-    console.error('Error: No prompt provided. Use -p for inline prompt or -f for file-based prompt.');
-    process.exit(1);
+  // 4. Keyword matching from user prompt
+  else if (config.userPrompt) {
+    const matched = scorePromptByKeywords(config.userPrompt);
+    if (matched) {
+      const content = loadSystemPromptContent(matched);
+      const prompts = loadSystemPrompts();
+      const metadata = prompts.get(matched);
+      finalSystemPrompt = content;
+      systemPromptSource = `${metadata.name} (keyword-matched)`;
+    }
   }
+  // 5. Fallback to DEFAULT_SYSTEM_PROMPT (already set)
 
   // Build JSON payload
   const payload = {
     model: config.model,
     messages: [
-      { role: 'system', content: config.systemPrompt },
+      { role: 'system', content: finalSystemPrompt },
       { role: 'user', content: finalUserPrompt }
     ]
   };
@@ -252,6 +709,7 @@ function makeRequest(config) {
 
   console.log('Sending request to USAi API...');
   console.log(`Model: ${config.model}`);
+  console.log(`System Prompt: ${systemPromptSource}`);
   console.log('---');
 
   const options = {
