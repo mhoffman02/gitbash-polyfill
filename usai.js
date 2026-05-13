@@ -129,6 +129,91 @@ function loadSystemPrompts() {
   return prompts;
 }
 
+// Thread management
+const THREADS_DIR = path.join(SCRIPT_DIR, '.usai', 'threads');
+
+function loadThread(threadName) {
+  const threadPath = path.join(THREADS_DIR, `${threadName}.json`);
+  
+  if (!fs.existsSync(threadPath)) {
+    return [];
+  }
+  
+  try {
+    const content = fs.readFileSync(threadPath, 'utf8');
+    const messages = JSON.parse(content);
+    
+    if (!Array.isArray(messages)) {
+      console.warn(`Warning: Thread file ${threadName} is corrupted (not an array), starting fresh`);
+      return [];
+    }
+    
+    return messages;
+  } catch (e) {
+    console.warn(`Warning: Could not load thread ${threadName}: ${e.message}, starting fresh`);
+    return [];
+  }
+}
+
+function saveThread(threadName, messages) {
+  try {
+    if (!fs.existsSync(THREADS_DIR)) {
+      fs.mkdirSync(THREADS_DIR, { recursive: true });
+    }
+    
+    const threadPath = path.join(THREADS_DIR, `${threadName}.json`);
+    fs.writeFileSync(threadPath, JSON.stringify(messages, null, 2));
+  } catch (e) {
+    console.error(`Error saving thread ${threadName}: ${e.message}`);
+  }
+}
+
+function listThreads() {
+  console.log('Available Threads:');
+  console.log('─────────────────────────────────────────────────────────');
+  
+  if (!fs.existsSync(THREADS_DIR)) {
+    console.log('No threads found (directory does not exist)');
+    process.exit(0);
+  }
+  
+  try {
+    const files = fs.readdirSync(THREADS_DIR);
+    const threadFiles = files.filter(f => f.endsWith('.json'));
+    
+    if (threadFiles.length === 0) {
+      console.log('No threads found');
+      process.exit(0);
+    }
+    
+    for (const file of threadFiles) {
+      const threadName = file.replace(/\.json$/, '');
+      const threadPath = path.join(THREADS_DIR, file);
+      
+      try {
+        const stats = fs.statSync(threadPath);
+        const content = fs.readFileSync(threadPath, 'utf8');
+        const messages = JSON.parse(content);
+        const messageCount = Array.isArray(messages) ? messages.length : 0;
+        const lastModified = stats.mtime.toISOString().replace('T', ' ').substring(0, 19);
+        
+        console.log(`\n${threadName}`);
+        console.log(`  Messages: ${messageCount}`);
+        console.log(`  Last Modified: ${lastModified}`);
+      } catch (e) {
+        console.log(`\n${threadName}`);
+        console.log(`  Error: Could not read thread file`);
+      }
+    }
+    
+    console.log(`\nUse with: ${path.basename(process.argv[1])} -t <name> -p "Your message"`);
+  } catch (e) {
+    console.error(`Error listing threads: ${e.message}`);
+  }
+  
+  process.exit(0);
+}
+
 // Load system prompt content (strips frontmatter)
 function loadSystemPromptContent(promptName) {
   const prompts = loadSystemPrompts();
@@ -440,7 +525,9 @@ function parseArgs() {
     outputFile: '',
     showJson: false,
     codeFiles: [],
-    roleFile: ''
+    roleFile: '',
+    threadName: '',
+    newThread: false
   };
 
   for (let i = 0; i < args.length; i++) {
@@ -451,6 +538,9 @@ function parseArgs() {
         return null;
       case '--list-prompts':
         listSystemPrompts();
+        return null;
+      case '--list-threads':
+        listThreads();
         return null;
       case '-m':
       case '--model':
@@ -480,6 +570,12 @@ function parseArgs() {
         config.userPrompt = args[++i];
         break;
       case '-t':
+      case '--thread':
+        config.threadName = args[++i];
+        break;
+      case '--new-thread':
+        config.newThread = true;
+        break;
       case '--temperature':
         config.temperature = args[++i];
         break;
@@ -520,6 +616,7 @@ function showHelp(config) {
 Options:
   -l, --list-models          List all available models
   --list-prompts             List all available system prompt roles
+  --list-threads             List all saved conversation threads
   -m, --model MODEL          Specify which model to use (default from .env: ${config.model})
   -s, --system PROMPT        Set inline system prompt (overrides all other prompt options)
   -r, --role NAME            Load system prompt from system-prompts/ directory
@@ -527,7 +624,9 @@ Options:
   -c, --code FILES           Upload code files for review/enhancement (space-separated)
   -f, --file FILE            Read user prompt from file (concatenated before inline prompt)
   -p, --prompt PROMPT        Provide user prompt inline (appended after file prompt)
-  -t, --temperature TEMP     Set temperature (0.0-2.0, default from .env or API default)
+  -t, --thread NAME          Use named conversation thread (enables multi-turn context)
+  --new-thread               Start fresh thread (ignore existing history)
+  --temperature TEMP         Set temperature (0.0-2.0, default from .env or API default)
   -M, --max-tokens NUM       Set maximum tokens for response (default from .env or API default)
   -T, --top-p VALUE          Set top-p sampling (0.0-1.0, default from .env or API default)
   -o, --output FILE          Save response to file
@@ -692,13 +791,32 @@ function makeRequest(config) {
   }
   // 5. Fallback to DEFAULT_SYSTEM_PROMPT (already set)
 
+  // Load thread history if specified
+  let threadHistory = [];
+  if (config.threadName && !config.newThread) {
+    threadHistory = loadThread(config.threadName);
+    if (threadHistory.length > 0) {
+      console.log(`Loaded thread '${config.threadName}' with ${threadHistory.length} messages`);
+    }
+  }
+
+  // Build messages array: system prompt, then thread history, then current user prompt
+  const messages = [
+    { role: 'system', content: finalSystemPrompt }
+  ];
+  
+  // Add thread history (without timestamps for API)
+  threadHistory.forEach(msg => {
+    messages.push({ role: msg.role, content: msg.content });
+  });
+  
+  // Add current user prompt
+  messages.push({ role: 'user', content: finalUserPrompt });
+
   // Build JSON payload
   const payload = {
     model: config.model,
-    messages: [
-      { role: 'system', content: finalSystemPrompt },
-      { role: 'user', content: finalUserPrompt }
-    ]
+    messages: messages
   };
 
   if (config.temperature) payload.temperature = parseFloat(config.temperature);
@@ -753,6 +871,20 @@ function makeRequest(config) {
           const outputContent = config.showJson ? JSON.stringify(json, null, 2) : json.choices[0].message.content;
           fs.writeFileSync(config.outputFile, outputContent);
           console.log(`Response saved to: ${config.outputFile}`);
+        }
+
+        // Save thread if specified
+        if (config.threadName) {
+          const assistantResponse = json.choices[0].message.content;
+          const timestamp = new Date().toISOString();
+          
+          // Build updated thread history
+          const updatedThread = [...threadHistory];
+          updatedThread.push({ role: 'user', content: finalUserPrompt, timestamp });
+          updatedThread.push({ role: 'assistant', content: assistantResponse, timestamp });
+          
+          saveThread(config.threadName, updatedThread);
+          console.log(`Thread '${config.threadName}' saved`);
         }
 
         // Display token usage

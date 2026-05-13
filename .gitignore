@@ -5,6 +5,9 @@
 test-output.txt
 *-output.txt
 
+# Thread conversation files
+.usai/threads/
+
 # Node modules
 node_modules/
 
