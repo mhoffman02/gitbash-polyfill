@@ -41,6 +41,32 @@ Template for environment configuration
 - Includes commented optional parameters
 - Copy to `.env` and populate with actual credentials
 
+## Setup
+
+### Initial Configuration
+
+1. **Copy the environment template:**
+   ```bash
+   cp .env.sample .env
+   ```
+
+2. **Add your API key to `.env`:**
+   - Get your API key from: https://api.prod.gsai.mcaas.fcs.gsa.gov
+   - Edit `.env` and replace `your_api_key_here` with your actual key
+   - **CRITICAL**: Never commit `.env` to version control (already in [`.gitignore`](.gitignore))
+
+3. **Verify setup:**
+   ```bash
+   ./usai --list-models
+   ```
+
+### Security Notes
+
+⚠️ **IMPORTANT**: The `.env` file contains sensitive credentials and is excluded from git via [`.gitignore`](.gitignore). If you accidentally commit an API key:
+1. Immediately rotate the key at https://api.prod.gsai.mcaas.fcs.gsa.gov
+2. Remove the file from git history: `git rm --cached .env`
+3. Verify [`.gitignore`](.gitignore) contains `.env`
+
 ## Architecture
 
 ### API Configuration
@@ -347,6 +373,16 @@ Update [`API_BASE`](usai:8) variable if endpoint changes
 - Verify [`.env`](.env) file exists and contains valid API key
 - Test with `./usai --list-models` to verify API connectivity
 - Check that `.env` variables are properly exported (no spaces around `=`)
+
+## Development Rules
+
+### Mandatory Testing Before Completion
+
+**RULE**: When you change script or code, YOU MUST TEST it before marking it complete. Execute at least:
+- 1 happy path test (expected valid input/behavior)
+- 1 unhappy path test (error handling/edge cases)
+
+Fix any issues discovered during testing, then mark the task complete.
 
 ## Known Limitations
 - No streaming support (responses are complete only)

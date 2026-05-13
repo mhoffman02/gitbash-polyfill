@@ -1,0 +1,13 @@
+# Environment variables (use .env.sample as template)
+.env
+
+# Test output files
+test-output.txt
+*-output.txt
+
+# Node modules
+node_modules/
+
+# OS files
+.DS_Store
+Thumbs.db
