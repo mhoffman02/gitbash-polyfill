@@ -168,6 +168,49 @@ function saveThread(threadName, messages) {
   }
 }
 
+// Plan file management
+function extractPlanFromResponse(content) {
+  // Look for markdown code blocks first
+  const markdownBlockMatch = content.match(/```markdown\s*\n([\s\S]*?)\n```/);
+  if (markdownBlockMatch) {
+    return markdownBlockMatch[1].trim();
+  }
+  
+  // Look for any code block that starts with a heading
+  const codeBlockMatch = content.match(/```\s*\n(#[\s\S]*?)\n```/);
+  if (codeBlockMatch) {
+    return codeBlockMatch[1].trim();
+  }
+  
+  // If content starts with a heading, assume it's the plan
+  if (content.trim().startsWith('#')) {
+    return content.trim();
+  }
+  
+  // Otherwise return full content
+  return content.trim();
+}
+
+function savePlan(planFile, content) {
+  try {
+    // Resolve plan file path relative to CWD
+    const resolvedPath = path.isAbsolute(planFile) ? planFile : path.join(process.cwd(), planFile);
+    
+    // Create parent directory if needed
+    const parentDir = path.dirname(resolvedPath);
+    if (!fs.existsSync(parentDir)) {
+      fs.mkdirSync(parentDir, { recursive: true });
+    }
+    
+    // Atomic write: temp file + rename
+    const tempPath = resolvedPath + '.tmp';
+    fs.writeFileSync(tempPath, content, 'utf8');
+    fs.renameSync(tempPath, resolvedPath);
+  } catch (e) {
+    console.error(`Error saving plan file ${planFile}: ${e.message}`);
+  }
+}
+
 function listThreads() {
   console.log('Available Threads:');
   console.log('─────────────────────────────────────────────────────────');
@@ -453,11 +496,28 @@ function validateCodeFiles(files) {
   return validFiles;
 }
 
-// Build user prompt from code files, prompt file, and inline prompt
+// Build user prompt from plan file, code files, prompt file, and inline prompt
 function buildUserPrompt(config) {
   let finalPrompt = '';
   
-  // 1. Format code files if provided
+  // 1. Load plan file if provided
+  if (config.planFile) {
+    const resolvedPath = path.isAbsolute(config.planFile) ? config.planFile : path.join(process.cwd(), config.planFile);
+    
+    if (fs.existsSync(resolvedPath)) {
+      try {
+        const planContent = fs.readFileSync(resolvedPath, 'utf8');
+        finalPrompt += '# Current Project Plan\n\n';
+        finalPrompt += planContent;
+        finalPrompt += '\n\n---\n\n';
+      } catch (e) {
+        console.warn(`Warning: Could not read plan file '${config.planFile}': ${e.message}`);
+      }
+    }
+    // Silently skip if plan file doesn't exist
+  }
+  
+  // 2. Format code files if provided
   if (config.codeFiles && config.codeFiles.length > 0) {
     const validFiles = validateCodeFiles(config.codeFiles);
     
@@ -473,7 +533,7 @@ function buildUserPrompt(config) {
     }
   }
   
-  // 2. Append prompt file content
+  // 3. Append prompt file content
   if (config.promptFile) {
     if (!fs.existsSync(config.promptFile)) {
       console.error(`Error: Prompt file '${config.promptFile}' not found`);
@@ -487,7 +547,7 @@ function buildUserPrompt(config) {
     }
   }
   
-  // 3. Append inline prompt
+  // 4. Append inline prompt
   if (config.userPrompt) {
     if (finalPrompt) {
       finalPrompt += '\n\n' + config.userPrompt;
@@ -499,6 +559,11 @@ function buildUserPrompt(config) {
   if (!finalPrompt) {
     console.error('Error: No prompt provided. Use -p for inline prompt, -f for file-based prompt, or -c for code files.');
     process.exit(1);
+  }
+  
+  // 5. Add update-plan instruction if requested
+  if (config.updatePlan) {
+    finalPrompt += '\n\nBased on this conversation, provide an updated version of the plan file in markdown format.';
   }
   
   return finalPrompt;
@@ -527,7 +592,9 @@ function parseArgs() {
     codeFiles: [],
     roleFile: '',
     threadName: '',
-    newThread: false
+    newThread: false,
+    planFile: '',
+    updatePlan: false
   };
 
   for (let i = 0; i < args.length; i++) {
@@ -564,6 +631,12 @@ function parseArgs() {
       case '-f':
       case '--file':
         config.promptFile = args[++i];
+        break;
+      case '--plan':
+        config.planFile = args[++i];
+        break;
+      case '--update-plan':
+        config.updatePlan = true;
         break;
       case '-p':
       case '--prompt':
@@ -623,6 +696,8 @@ Options:
                              Example: nodejs-architect, gas-architect
   -c, --code FILES           Upload code files for review/enhancement (space-separated)
   -f, --file FILE            Read user prompt from file (concatenated before inline prompt)
+  --plan FILE                Load project plan file as context (prepended to prompt)
+  --update-plan              Request AI to provide updated plan in response
   -p, --prompt PROMPT        Provide user prompt inline (appended after file prompt)
   -t, --thread NAME          Use named conversation thread (enables multi-turn context)
   --new-thread               Start fresh thread (ignore existing history)
@@ -885,6 +960,14 @@ function makeRequest(config) {
           
           saveThread(config.threadName, updatedThread);
           console.log(`Thread '${config.threadName}' saved`);
+        }
+
+        // Save plan if update requested
+        if (config.updatePlan && config.planFile) {
+          const assistantResponse = json.choices[0].message.content;
+          const planContent = extractPlanFromResponse(assistantResponse);
+          savePlan(config.planFile, planContent);
+          console.log(`Plan updated: ${config.planFile}`);
         }
 
         // Display token usage
