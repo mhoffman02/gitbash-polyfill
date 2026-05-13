@@ -8,6 +8,9 @@ test-output.txt
 # Thread conversation files
 .usai/threads/
 
+# Context snapshots
+.usai/context.json
+
 # Node modules
 node_modules/
 

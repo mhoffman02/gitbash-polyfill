@@ -11,6 +11,8 @@ const SCRIPT_DIR = __dirname;
 const ENV_FILE = path.join(SCRIPT_DIR, '.env');
 const API_BASE = 'https://api.prod.gsai.mcaas.fcs.gsa.gov/api/v1';
 const VALID_MODELS = ['claude_4_5_sonnet', 'gemini-2.5-flash', 'gemini-2.5-pro'];
+const CONTEXT_DIR = path.join(SCRIPT_DIR, '.usai');
+const CONTEXT_FILE = path.join(CONTEXT_DIR, 'context.json');
 
 // Load .env file
 function loadEnv() {
@@ -209,6 +211,87 @@ function savePlan(planFile, content) {
   } catch (e) {
     console.error(`Error saving plan file ${planFile}: ${e.message}`);
   }
+}
+
+// Context snapshot management
+function captureContext() {
+  try {
+    // Return null if feature not enabled
+    if (process.env.ENABLE_CONTEXT_SNAPSHOTS !== 'true') {
+      return null;
+    }
+    
+    const cwd = process.cwd();
+    
+    // Read directory contents, filter hidden files, limit to 20
+    let files = [];
+    try {
+      const allFiles = fs.readdirSync(cwd);
+      files = allFiles
+        .filter(f => !f.startsWith('.'))
+        .slice(0, 20);
+    } catch (e) {
+      console.warn(`Warning: Could not read directory contents: ${e.message}`);
+    }
+    
+    // Build context object
+    const context = {
+      timestamp: new Date().toISOString(),
+      cwd: cwd,
+      files: files,
+      lastCommand: process.argv.slice(2).join(' ')
+    };
+    
+    // Create context directory
+    if (!fs.existsSync(CONTEXT_DIR)) {
+      fs.mkdirSync(CONTEXT_DIR, { recursive: true });
+    }
+    
+    // Write context file
+    fs.writeFileSync(CONTEXT_FILE, JSON.stringify(context, null, 2));
+    
+    return context;
+  } catch (e) {
+    console.warn(`Warning: Could not capture context: ${e.message}`);
+    return null;
+  }
+}
+
+function loadContext() {
+  try {
+    if (!fs.existsSync(CONTEXT_FILE)) {
+      return null;
+    }
+    
+    const content = fs.readFileSync(CONTEXT_FILE, 'utf8');
+    return JSON.parse(content);
+  } catch (e) {
+    return null;
+  }
+}
+
+function listContext() {
+  const context = loadContext();
+  
+  console.log('Context Snapshot:');
+  console.log('─────────────────────────────────────────────────────────');
+  
+  if (!context) {
+    console.log('No context snapshot found');
+    process.exit(0);
+  }
+  
+  console.log(`\nTimestamp: ${context.timestamp}`);
+  console.log(`Working Directory: ${context.cwd}`);
+  console.log(`Files: ${context.files.length} visible files`);
+  console.log(`Last Command: ${context.lastCommand || '(none)'}`);
+  
+  if (context.files.length > 0) {
+    console.log('\nFiles in directory:');
+    context.files.forEach(f => console.log(`  ${f}`));
+  }
+  
+  process.exit(0);
 }
 
 function listThreads() {
@@ -594,7 +677,8 @@ function parseArgs() {
     threadName: '',
     newThread: false,
     planFile: '',
-    updatePlan: false
+    updatePlan: false,
+    disableContext: false
   };
 
   for (let i = 0; i < args.length; i++) {
@@ -608,6 +692,9 @@ function parseArgs() {
         return null;
       case '--list-threads':
         listThreads();
+        return null;
+      case '--show-context':
+        listContext();
         return null;
       case '-m':
       case '--model':
@@ -637,6 +724,9 @@ function parseArgs() {
         break;
       case '--update-plan':
         config.updatePlan = true;
+        break;
+      case '--disable-context':
+        config.disableContext = true;
         break;
       case '-p':
       case '--prompt':
@@ -690,6 +780,7 @@ Options:
   -l, --list-models          List all available models
   --list-prompts             List all available system prompt roles
   --list-threads             List all saved conversation threads
+  --show-context             Display current context snapshot
   -m, --model MODEL          Specify which model to use (default from .env: ${config.model})
   -s, --system PROMPT        Set inline system prompt (overrides all other prompt options)
   -r, --role NAME            Load system prompt from system-prompts/ directory
@@ -701,6 +792,7 @@ Options:
   -p, --prompt PROMPT        Provide user prompt inline (appended after file prompt)
   -t, --thread NAME          Use named conversation thread (enables multi-turn context)
   --new-thread               Start fresh thread (ignore existing history)
+  --disable-context          Skip context snapshot capture for this invocation
   --temperature TEMP         Set temperature (0.0-2.0, default from .env or API default)
   -M, --max-tokens NUM       Set maximum tokens for response (default from .env or API default)
   -T, --top-p VALUE          Set top-p sampling (0.0-1.0, default from .env or API default)
@@ -821,8 +913,19 @@ function makeRequest(config) {
     process.exit(1);
   }
 
+  // Capture context snapshot (if enabled and not disabled for this invocation)
+  let context = null;
+  if (!config.disableContext) {
+    context = captureContext();
+  }
+
   // Build user prompt from all sources
-  const finalUserPrompt = buildUserPrompt(config);
+  let finalUserPrompt = buildUserPrompt(config);
+  
+  // Prepend context hint if available
+  if (context && !config.disableContext) {
+    finalUserPrompt = `[Project: ${context.files.length} files in ${path.basename(context.cwd)}]\n\n${finalUserPrompt}`;
+  }
 
   // System prompt resolution (priority order)
   let systemPromptSource = 'default (.env)';
