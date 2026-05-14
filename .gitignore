@@ -5,6 +5,9 @@
 test-output.txt
 *-output.txt
 
+# Generated tags files
+tags
+
 # Thread conversation files
 .usai/threads/
 

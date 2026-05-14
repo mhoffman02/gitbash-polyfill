@@ -41,6 +41,83 @@ Template for environment configuration
 - Includes commented optional parameters
 - Copy to `.env` and populate with actual credentials
 
+## Git Bash Utilities
+
+Portable implementations of common BASH CLI utilities missing in Git Bash on Windows. These polyfills enable cross-platform compatibility without requiring admin rights or native binary installations—critical for locked-down Federal Government systems.
+
+### [`head`](head)
+Bash script polyfill (35 lines)
+- Displays first N lines of a file
+- Syntax: `head [-n NUM] [FILE]`
+- Default: 10 lines
+- Pure Bash implementation, no external dependencies
+
+### [`tail`](tail)
+Bash script polyfill (35 lines)
+- Displays last N lines of a file
+- Syntax: `tail [-n NUM] [FILE]`
+- Default: 10 lines
+- Pure Bash implementation, no external dependencies
+
+### [`jq`](jq)
+Python3 script polyfill (405 lines)
+- JSON processing and filtering
+- Supports piping: `echo '{"key":"value"}' | ./jq '.key'`
+- Key features:
+  - Object property access (`.key`, `.nested.property`)
+  - Array operations (`.[]`, `.[0]`, `.[-1]`)
+  - Filtering and selection
+  - Pretty-printing JSON output
+- **Critical dependency**: The original Bash implementation required `jq` for JSON processing, which isn't available on locked-down Federal Windows systems
+- Python3 is available on both Windows 11 and Fedora Linux without additional installation
+
+### [`rg`](rg)
+Python3 script polyfill (220 lines)
+- Recursive file search (ripgrep-like)
+- Syntax: `rg [OPTIONS] PATTERN [PATH]`
+- Key features:
+  - Regex pattern matching with colorized output
+  - Binary file detection and skipping
+  - Gitignore-style filtering (`.git/`, `node_modules/`, etc.)
+  - Flags: `-i` (ignore case), `-l` (files only), `-n` (line numbers), `-c` (count), `-w` (word boundaries), `-C NUM` (context)
+  - ANSI color support on Windows
+- Cross-platform (Windows 11 + Fedora Linux)
+- Stdlib only (no external dependencies)
+
+### [`tree`](tree)
+Python3 script polyfill (230 lines)
+- Directory tree visualization
+- Syntax: `tree [OPTIONS] [PATH]`
+- Key features:
+  - Unicode box characters (`├──`, `└──`, `│`)
+  - Depth limiting (`-L NUM`)
+  - Directory-only mode (`-d`)
+  - Hidden file handling (`-a` flag, skips `.git` by default)
+  - Green colorized directory names
+  - File/directory count summary
+- Cross-platform with proper UTF-8 encoding
+- Stdlib only (no external dependencies)
+
+### [`ctags`](ctags)
+Python3 script polyfill (310 lines)
+- Code symbol indexing for navigation
+- Syntax: `ctags [OPTIONS] [FILES...]`
+- Key features:
+  - Multi-language support: Python, JavaScript, TypeScript, Java, C/C++, Ruby, Go, Rust, PHP
+  - Standard ctags format: `symbol\tfile\t/^pattern$/`
+  - Recursive scanning (`-R`)
+  - Custom output file (`-o FILE`)
+  - Append mode (`-a`)
+  - Alphabetical sorting
+- Generates `tags` file for code navigation in editors
+- Stdlib only (no external dependencies)
+
+**Why These Are Included:**
+- Git Bash on Windows lacks these standard Unix utilities
+- Federal systems often prohibit installing native binaries or require admin rights
+- These pure-script implementations work identically on Windows 11 and Fedora Linux
+- Enable the tool to function in restricted environments without external dependencies
+
 ## Setup
 
 ### Initial Configuration
