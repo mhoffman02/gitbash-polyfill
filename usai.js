@@ -48,6 +48,11 @@ function loadEnv() {
 let SYSTEM_PROMPTS_CACHE = null;
 const SYSTEM_PROMPTS_DIR = path.join(SCRIPT_DIR, 'system-prompts');
 
+// Clear cache for testing
+function clearSystemPromptsCache() {
+  SYSTEM_PROMPTS_CACHE = null;
+}
+
 // Parse frontmatter from system prompt file
 function parsePromptFrontmatter(fileContent) {
   const match = fileContent.match(/<!--\s*([\s\S]*?)\s*-->/);
@@ -108,7 +113,8 @@ function loadSystemPrompts() {
           prompts.set(promptName, {
             ...metadata,
             filePath,
-            promptName
+            promptName,
+            priority: metadata.priority || 50
           });
         } else {
           // No metadata or missing name, use filename as display name
@@ -383,6 +389,7 @@ function detectSystemPrompt(codeFiles) {
   
   // Score each prompt based on extension matches
   let bestPrompt = null;
+  let bestPromptKey = null;
   let bestScore = 0;
   
   for (const [promptName, metadata] of prompts) {
@@ -400,9 +407,10 @@ function detectSystemPrompt(codeFiles) {
       const priority = metadata.priority || 50;
       
       // Use priority as tiebreaker
-      if (score > bestScore || (score === bestScore && priority > (bestPrompt ? prompts.get(bestPrompt).priority : 0))) {
+      if (score > bestScore || (score === bestScore && priority > (bestPromptKey ? prompts.get(bestPromptKey).priority : 0))) {
         bestScore = score;
-        bestPrompt = promptName;
+        bestPrompt = metadata.name;
+        bestPromptKey = promptName;
       }
     }
   }
@@ -420,6 +428,7 @@ function scorePromptByKeywords(userPrompt) {
   const userWords = userPrompt.toLowerCase().split(/\s+/);
   
   let bestPrompt = null;
+  let bestPromptKey = null;
   let bestScore = 0;
   
   for (const [promptName, metadata] of prompts) {
@@ -428,7 +437,8 @@ function scorePromptByKeywords(userPrompt) {
     let matchCount = 0;
     for (const keyword of metadata.keywords) {
       const keywordLower = keyword.toLowerCase();
-      if (userWords.includes(keywordLower)) {
+      // Check if any user word contains the keyword (case-insensitive)
+      if (userWords.some(word => word.includes(keywordLower) || keywordLower.includes(word))) {
         matchCount++;
       }
     }
@@ -437,9 +447,10 @@ function scorePromptByKeywords(userPrompt) {
       const score = matchCount / metadata.keywords.length;
       const priority = metadata.priority || 50;
       
-      if (score > bestScore || (score === bestScore && priority > (bestPrompt ? prompts.get(bestPrompt).priority : 0))) {
+      if (score > bestScore || (score === bestScore && priority > (bestPromptKey ? prompts.get(bestPromptKey).priority : 0))) {
         bestScore = score;
-        bestPrompt = promptName;
+        bestPrompt = metadata.name;
+        bestPromptKey = promptName;
       }
     }
   }
@@ -571,7 +582,7 @@ function validateCodeFiles(files) {
     const totalSize = validFiles.reduce((sum, file) => sum + fs.statSync(file).size, 0);
     const estimatedTokens = Math.ceil(totalSize / 4);
     
-    if (estimatedTokens > 8000) {
+    if (estimatedTokens >= 8000) {
       console.warn(`Warning: Combined files may exceed token limits (est. ${estimatedTokens} tokens)`);
     }
   }
@@ -1094,9 +1105,50 @@ function makeRequest(config) {
   req.end();
 }
 
-// Main
-loadEnv();
-const config = parseArgs();
-if (config) {
-  makeRequest(config);
+// Export for testing
+module.exports = {
+  loadEnv,
+  parsePromptFrontmatter,
+  loadSystemPrompts,
+  clearSystemPromptsCache,
+  detectSystemPrompt,
+  scorePromptByKeywords,
+  loadSystemPromptContent,
+  detectLanguage,
+  isTextFile,
+  formatCodeFile,
+  validateCodeFiles,
+  buildUserPrompt,
+  parseArgs,
+  showHelp,
+  loadThread,
+  saveThread,
+  captureContext,
+  loadContext,
+  listContext,
+  listThreads,
+  listSystemPrompts,
+  savePlan,
+  extractPlanFromResponse,
+  listModels,
+  makeRequest,
+  // Export constants for testing
+  LANG_MAP,
+  VALID_MODELS,
+  API_BASE,
+  SCRIPT_DIR,
+  ENV_FILE,
+  CONTEXT_DIR,
+  CONTEXT_FILE,
+  THREADS_DIR,
+  SYSTEM_PROMPTS_DIR
+};
+
+// Only run if executed directly (not imported)
+if (require.main === module) {
+  loadEnv();
+  const config = parseArgs();
+  if (config) {
+    makeRequest(config);
+  }
 }
