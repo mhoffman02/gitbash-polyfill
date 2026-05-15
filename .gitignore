@@ -20,3 +20,9 @@ node_modules/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Test coverage reports
+coverage/
+
+# Temporary test files
+test.json
