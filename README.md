@@ -423,6 +423,7 @@ This repository includes several cross-platform utility scripts for Git Bash/Win
 - [`rg`](rg) - Recursive file search (ripgrep-like) with gitignore support
 - [`tree`](tree) - Directory tree visualization with Unicode box characters
 - [`ctags`](ctags) - Code symbol indexing for 9+ programming languages
+- [`watch`](watch) - Execute command repeatedly at intervals (Unix watch polyfill)
 
 These tools require no external dependencies and work on locked-down Federal Government systems without admin rights.
 

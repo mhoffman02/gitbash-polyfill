@@ -112,6 +112,20 @@ Python3 script polyfill (310 lines)
 - Generates `tags` file for code navigation in editors
 - Stdlib only (no external dependencies)
 
+### [`watch`](watch)
+Python3 script polyfill (218 lines)
+- Execute command repeatedly at intervals
+- Syntax: `watch [OPTIONS] COMMAND [ARGS...]`
+- Key features:
+  - Configurable interval (`-n NUM`, default 2.0s)
+  - Header with timestamp and command (`-t` to hide)
+  - Precise timing mode (`-p` adjusts for execution time)
+  - Clean Ctrl+C exit (exit code 0)
+  - ANSI color support and UTF-8 encoding on Windows
+  - Platform-aware command execution (shell=True on Windows, shell=False on Linux)
+- Cross-platform (Windows 11 + Fedora Linux)
+- Stdlib only (no external dependencies)
+
 **Why These Are Included:**
 - Git Bash on Windows lacks these standard Unix utilities
 - Federal systems often prohibit installing native binaries or require admin rights

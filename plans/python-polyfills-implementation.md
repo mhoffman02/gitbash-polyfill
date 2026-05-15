@@ -11,6 +11,7 @@ Building three pure Python polyfills to replace BASH utilities missing or proble
 1. [`rg`](rg) - ripgrep polyfill for fast recursive code search
 2. [`tree`](tree) - directory tree visualization
 3. [`ctags`](ctags) - code tag generation for navigation
+4. [`watch`](watch) - Unix watch command polyfill for repeated command execution
 
 ## Architecture Decisions
 
@@ -787,3 +788,32 @@ Architecture plan + TODO checklist
 - [ ] Verify Vim-compatible tags file format (test with `:tag` command if Vim available)
 - [ ] Test on Fedora Linux (if accessible) or document cross-platform validation needed
 - [ ] Update documentation with known limitations and supported symbol types
+
+### Session 4.1: Implement `watch` Core Functionality
+
+- [x] Create [`watch`](watch) Python script with shebang and execute permissions
+- [x] Implement argument parsing using [`argparse`](https://docs.python.org/3/library/argparse.html) for flags: `-n`, `-t`, `-p`
+- [x] Implement cross-platform screen clearing ([`clear_screen()`](watch:72))
+- [x] Implement header formatting with timestamp and interval ([`format_header()`](watch:80))
+- [x] Implement platform-aware command execution ([`run_command()`](watch:113))
+- [x] Implement precise timing mode (subtracts execution time from interval)
+- [x] Add Windows ANSI support and UTF-8 encoding
+- [x] Implement clean Ctrl+C exit handling (exit code 0)
+- [x] Test manually on Windows 11 and verify functionality
+
+### Session 4.2: Develop `watch` Tests
+
+- [x] Create [`test-watch.py`](test-watch.py) Python test suite (118 lines)
+- [x] Implement automated test runner with multiple test cases
+- [x] Test default 2s interval with date command
+- [x] Test custom 5s interval with ls command
+- [x] Test fast 1s interval with rg search
+- [x] Verify clean exit on Ctrl+C (SIGINT)
+- [x] Create [`test-watch.sh`](test-watch.sh) Bash test script using timeout command
+
+### Session 4.3: Finalize `watch` Documentation
+
+- [x] Update [`README.md`](README.md) to include watch in Python3 Tools section
+- [x] Update [`CLAUDE.md`](CLAUDE.md) with watch polyfill documentation
+- [x] Update this implementation plan status (mark watch as completed)
+- [x] Document known limitations and cross-platform considerations
