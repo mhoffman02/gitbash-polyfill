@@ -1,0 +1,401 @@
+#!/usr/bin/env bash
+
+# agent-tools-audit
+# Audit high-ROI Git Bash agent utility tools.
+
+set -u
+
+TOOLS=(
+  rg
+  fd
+  tree
+  peek
+  jsonpp
+  jsonget
+  winpath
+  unixpath
+  copy
+  paste
+  csvcols
+  csvhead
+  csvcut
+)
+
+HIGH_PRIORITY=(
+  rg
+  fd
+  tree
+  peek
+  jsonpp
+  jsonget
+)
+
+SCRIPT_DIR="$HOME/scripts"
+
+PASS=0
+WARN=0
+FAIL=0
+
+green() { printf '\033[32m%s\033[0m' "$*"; }
+yellow() { printf '\033[33m%s\033[0m' "$*"; }
+red() { printf '\033[31m%s\033[0m' "$*"; }
+cyan() { printf '\033[36m%s\033[0m' "$*"; }
+
+status_pass() {
+  PASS=$((PASS + 1))
+  printf "%s %s\n" "$(green PASS)" "$*"
+}
+
+status_warn() {
+  WARN=$((WARN + 1))
+  printf "%s %s\n" "$(yellow WARN)" "$*"
+}
+
+status_fail() {
+  FAIL=$((FAIL + 1))
+  printf "%s %s\n" "$(red FAIL)" "$*"
+}
+
+section() {
+  printf "\n%s\n" "$(cyan "== $* ==")"
+}
+
+have_cmd() {
+  command -v "$1" >/dev/null 2>&1
+}
+
+first_resolution() {
+  type -a "$1" 2>/dev/null | head -n 1
+}
+
+is_high_priority() {
+  local t="$1"
+  local h
+  for h in "${HIGH_PRIORITY[@]}"; do
+    [[ "$h" == "$t" ]] && return 0
+  done
+  return 1
+}
+
+run_quiet() {
+  "$@" >/dev/null 2>&1
+}
+
+check_help() {
+  local cmd="$1"
+
+  if "$cmd" --help >/dev/null 2>&1; then
+    status_pass "$cmd --help works"
+  elif "$cmd" -h >/dev/null 2>&1; then
+    status_warn "$cmd --help failed, but $cmd -h works"
+  else
+    status_warn "$cmd help check failed"
+  fi
+}
+
+check_from_scripts() {
+  local cmd="$1"
+  local path
+
+  path="$(command -v "$cmd" 2>/dev/null || true)"
+
+  if [[ -z "$path" ]]; then
+    return
+  fi
+
+  case "$path" in
+    "$SCRIPT_DIR"/*)
+      status_pass "$cmd resolves from ~/scripts"
+      ;;
+    *)
+      if is_high_priority "$cmd"; then
+        status_warn "$cmd does not resolve from ~/scripts: $path"
+      else
+        status_warn "$cmd resolves outside ~/scripts: $path"
+      fi
+      ;;
+  esac
+}
+
+section "Environment"
+
+printf "Shell:       %s\n" "${SHELL:-unknown}"
+printf "PWD:         %s\n" "$PWD"
+printf "HOME:        %s\n" "$HOME"
+printf "scripts dir: %s\n" "$SCRIPT_DIR"
+printf "PATH first:  %s\n" "${PATH%%:*}"
+
+if [[ ":$PATH:" == *":$SCRIPT_DIR:"* ]]; then
+  status_pass "~/scripts is on PATH"
+else
+  status_fail "~/scripts is not on PATH"
+fi
+
+if [[ "${PATH%%:*}" == "$SCRIPT_DIR" ]]; then
+  status_pass "~/scripts is first on PATH"
+else
+  status_warn "~/scripts is not first on PATH"
+fi
+
+if have_cmd python; then
+  printf "python:      %s\n" "$(command -v python)"
+fi
+
+if [[ -x "/c/Program Files/Python312/python.exe" ]]; then
+  status_pass "Python312 found at /c/Program Files/Python312/python.exe"
+else
+  status_warn "Python312 not found at /c/Program Files/Python312/python.exe"
+fi
+
+section "Command resolution"
+
+for cmd in "${TOOLS[@]}"; do
+  if have_cmd "$cmd"; then
+    printf "%-10s %s\n" "$cmd" "$(first_resolution "$cmd")"
+  else
+    printf "%-10s %s\n" "$cmd" "$(red MISSING)"
+  fi
+done
+
+section "Alias shadowing"
+
+for cmd in "${TOOLS[@]}"; do
+  resolution="$(first_resolution "$cmd" || true)"
+
+  if [[ "$resolution" == *"aliased to"* ]]; then
+    if is_high_priority "$cmd"; then
+      status_warn "$cmd is an alias: $resolution"
+    else
+      status_warn "$cmd is an alias: $resolution"
+    fi
+  fi
+done
+
+section "Existence checks"
+
+for cmd in "${TOOLS[@]}"; do
+  if have_cmd "$cmd"; then
+    status_pass "$cmd exists"
+    check_from_scripts "$cmd"
+  else
+    if is_high_priority "$cmd"; then
+      status_fail "$cmd missing: high-priority tool"
+    else
+      status_warn "$cmd missing"
+    fi
+  fi
+done
+
+section "Help checks"
+
+for cmd in "${TOOLS[@]}"; do
+  if have_cmd "$cmd"; then
+    check_help "$cmd"
+  fi
+done
+
+section "Smoke tests"
+
+TMPDIR="$(mktemp -d)"
+trap 'rm -rf "$TMPDIR"' EXIT
+
+mkdir -p "$TMPDIR/src" "$TMPDIR/node_modules" "$TMPDIR/.git"
+
+cat > "$TMPDIR/src/app.py" <<'EOF'
+def hello():
+    return "Hello Ada"
+
+# TODO: add tests
+EOF
+
+cat > "$TMPDIR/src/data.json" <<'EOF'
+{"name":"Ada","items":[1,2,3],"nested":{"value":42}}
+EOF
+
+cat > "$TMPDIR/src/data.csv" <<'EOF'
+name,email,status
+Ada,ada@example.com,active
+Grace,grace@example.com,inactive
+EOF
+
+cat > "$TMPDIR/src/readme.txt" <<'EOF'
+line one
+line two
+line three
+line four
+EOF
+
+cat > "$TMPDIR/node_modules/noise.txt" <<'EOF'
+TODO should normally be ignored
+EOF
+
+# rg
+if have_cmd rg; then
+  if rg TODO "$TMPDIR" >/dev/null 2>&1; then
+    status_pass "rg finds TODO in test tree"
+  else
+    status_fail "rg failed to find TODO in test tree"
+  fi
+
+  rg "definitely-not-present-xyz" "$TMPDIR" >/dev/null 2>&1
+  code=$?
+  if [[ "$code" -eq 1 ]]; then
+    status_pass "rg returns 1 for no matches"
+  else
+    status_warn "rg no-match exit code was $code, expected 1"
+  fi
+
+  rg "[" "$TMPDIR" >/dev/null 2>&1
+  code=$?
+  if [[ "$code" -eq 2 ]]; then
+    status_pass "rg returns 2 for invalid regex"
+  else
+    status_warn "rg invalid-regex exit code was $code, expected 2"
+  fi
+
+  if echo "hello TODO world" | rg TODO >/dev/null 2>&1; then
+    status_pass "rg supports stdin search"
+  else
+    status_warn "rg stdin search failed"
+  fi
+fi
+
+# fd
+if have_cmd fd; then
+  if fd app "$TMPDIR" >/dev/null 2>&1; then
+    status_pass "fd finds app file"
+  else
+    status_fail "fd failed to find app file"
+  fi
+
+  if fd -e py "$TMPDIR" >/dev/null 2>&1; then
+    status_pass "fd -e py works"
+  else
+    status_warn "fd -e py failed"
+  fi
+fi
+
+# tree
+if have_cmd tree; then
+  if tree "$TMPDIR" -L 2 >/dev/null 2>&1; then
+    status_pass "tree -L 2 works"
+  else
+    status_fail "tree -L 2 failed"
+  fi
+fi
+
+# peek
+if have_cmd peek; then
+  if peek -n 2 "$TMPDIR/src/readme.txt" >/dev/null 2>&1; then
+    status_pass "peek -n 2 works"
+  else
+    status_fail "peek -n 2 failed"
+  fi
+
+  if cat "$TMPDIR/src/readme.txt" | peek -n 2 >/dev/null 2>&1; then
+    status_pass "peek supports stdin"
+  else
+    status_warn "peek stdin support failed"
+  fi
+fi
+
+# jsonpp
+if have_cmd jsonpp; then
+  if echo '{"a":1}' | jsonpp >/dev/null 2>&1; then
+    status_pass "jsonpp formats stdin JSON"
+  else
+    status_fail "jsonpp failed on stdin JSON"
+  fi
+
+  if jsonpp "$TMPDIR/src/data.json" >/dev/null 2>&1; then
+    status_pass "jsonpp formats file JSON"
+  else
+    status_warn "jsonpp failed on file JSON"
+  fi
+fi
+
+# jsonget
+if have_cmd jsonget; then
+  val="$(jsonget -r nested.value "$TMPDIR/src/data.json" 2>/dev/null || true)"
+  if [[ "$val" == "42" ]]; then
+    status_pass "jsonget extracts nested.value"
+  else
+    status_warn "jsonget nested.value returned '$val', expected '42'"
+  fi
+fi
+
+# winpath / unixpath
+if have_cmd winpath; then
+  if winpath "$TMPDIR" >/dev/null 2>&1; then
+    status_pass "winpath works"
+  else
+    status_warn "winpath failed"
+  fi
+fi
+
+if have_cmd unixpath; then
+  if unixpath "C:\\Windows" >/dev/null 2>&1; then
+    status_pass "unixpath works"
+  else
+    status_warn "unixpath failed"
+  fi
+fi
+
+# copy / paste
+if have_cmd copy; then
+  if echo "agent-tools-audit-copy-test" | copy >/dev/null 2>&1; then
+    status_pass "copy accepts stdin"
+  else
+    status_warn "copy stdin test failed"
+  fi
+fi
+
+if have_cmd paste; then
+  if paste >/dev/null 2>&1; then
+    status_pass "paste runs"
+  else
+    status_warn "paste failed"
+  fi
+fi
+
+# CSV tools
+if have_cmd csvcols; then
+  if csvcols "$TMPDIR/src/data.csv" >/dev/null 2>&1; then
+    status_pass "csvcols works"
+  else
+    status_warn "csvcols failed"
+  fi
+fi
+
+if have_cmd csvhead; then
+  if csvhead -n 1 "$TMPDIR/src/data.csv" >/dev/null 2>&1; then
+    status_pass "csvhead -n 1 works"
+  else
+    status_warn "csvhead failed"
+  fi
+fi
+
+if have_cmd csvcut; then
+  if csvcut name,status "$TMPDIR/src/data.csv" >/dev/null 2>&1; then
+    status_pass "csvcut name,status works"
+  else
+    status_warn "csvcut failed"
+  fi
+fi
+
+section "Summary"
+
+printf "Pass: %s\n" "$(green "$PASS")"
+printf "Warn: %s\n" "$(yellow "$WARN")"
+printf "Fail: %s\n" "$(red "$FAIL")"
+
+if [[ "$FAIL" -gt 0 ]]; then
+  printf "\n%s\n" "$(red "Audit completed with failures.")"
+  exit 2
+elif [[ "$WARN" -gt 0 ]]; then
+  printf "\n%s\n" "$(yellow "Audit completed with warnings.")"
+  exit 1
+else
+  printf "\n%s\n" "$(green "Audit passed.")"
+  exit 0
+fi
