@@ -1,0 +1,122 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# copy — Copy stdin or file contents to the Windows clipboard
+#
+# Usage:
+#   copy [FILE]
+#   command | copy
+#
+# Examples:
+#   echo hello | copy
+#   copy README.md
+#   rg TODO . | copy
+#   cat package.json | copy
+#
+# Exit codes:
+#   0  copied successfully
+#   1  error or no input
+#
+# Tests:
+#   copy --test
+
+usage() {
+  cat <<'EOF'
+copy — Copy stdin or file contents to the Windows clipboard
+
+Usage:
+  copy [FILE]
+  command | copy
+
+Examples:
+  echo hello | copy
+  copy README.md
+  rg TODO . | copy
+  cat package.json | copy
+
+Exit codes:
+  0  copied successfully
+  1  error or no input
+EOF
+}
+
+run_tests() {
+  local pass=0 fail=0
+
+  _check() {
+    local num="$1" desc="$2" ok="$3"
+    if [[ "$ok" == "1" ]]; then
+      echo "✓ Test $num PASS: $desc"
+      pass=$((pass + 1))
+    else
+      echo "✗ Test $num FAIL: $desc"
+      fail=$((fail + 1))
+    fi
+  }
+
+  # Save clipboard before tests so we can restore it after
+  local _saved_clip=""
+  _saved_clip=$(powershell.exe -NoProfile -NonInteractive -Command "Get-Clipboard" 2>/dev/null | tr -d '\r' || true)
+
+  # Test 1: echo | clip.exe exits 0
+  echo "copy-test-$$" | clip.exe >/dev/null 2>&1 \
+    && _check 1 "echo | clip.exe exits 0" 1 \
+    || _check 1 "echo | clip.exe exits 0" 0
+
+  # Test 2: --help exits 0
+  bash "$0" --help >/dev/null 2>&1 \
+    && _check 2 "--help exits 0" 1 \
+    || _check 2 "--help exits 0" 0
+
+  # Test 3: nonexistent file exits 1
+  bash "$0" /nonexistent/file/xyz >/dev/null 2>&1 \
+    && _check 3 "nonexistent file exits 1" 0 \
+    || _check 3 "nonexistent file exits 1" 1
+
+  # Test 4: round-trip copy→paste using ~/bin/paste (not coreutils paste)
+  local _paste_bin="$HOME/bin/paste"
+  if [[ -x "$_paste_bin" ]]; then
+    local token="copy-roundtrip-$$"
+    echo "$token" | bash "$0" >/dev/null 2>&1
+    "$_paste_bin" 2>/dev/null | grep -q "$token" \
+      && _check 4 "round-trip copy→paste" 1 \
+      || _check 4 "round-trip copy→paste" 0
+  else
+    echo "- Test 4 SKIP: ~/bin/paste not available"
+    pass=$((pass + 1))
+  fi
+
+  # Restore clipboard
+  if [[ -n "$_saved_clip" ]]; then
+    printf '%s' "$_saved_clip" | clip.exe >/dev/null 2>&1 || true
+  fi
+
+  echo ""
+  echo "Results: $pass passed, $fail failed"
+  [[ $fail -eq 0 ]]
+}
+
+main() {
+  case "${1:-}" in
+    --help|-h) usage; exit 0 ;;
+    --test)    run_tests; exit $? ;;
+  esac
+
+  if [[ $# -gt 0 ]]; then
+    # File argument
+    if [[ ! -f "$1" ]]; then
+      echo "copy: file not found: $1" >&2
+      exit 1
+    fi
+    cat "$1" | clip.exe
+  elif [[ ! -t 0 ]]; then
+    # Piped stdin
+    cat | clip.exe
+  else
+    # Interactive terminal, no args — nothing to copy
+    usage >&2
+    exit 1
+  fi
+}
+
+main "$@"

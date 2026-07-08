@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# unixpath — Convert Windows paths to Git Bash/Unix paths
+#
+# Usage:
+#   unixpath PATH [PATH...]
+#
+# Examples:
+#   unixpath 'C:\Users\michaelphoffman\bin'  → /c/Users/michaelphoffman/bin
+#   unixpath 'C:\Program Files'              → /c/Program Files
+#   unixpath 'C:\Temp\file.txt'              → /c/Temp/file.txt
+#
+# Exit codes:
+#   0  all paths converted successfully
+#   1  one or more paths failed, or no args given
+#
+# Tests:
+#   unixpath --test
+
+usage() {
+  cat <<'EOF'
+unixpath — Convert Windows paths to Git Bash/Unix paths
+
+Usage:
+  unixpath PATH [PATH...]
+
+Examples:
+  unixpath 'C:\Users\michaelphoffman\bin'
+  unixpath 'C:\Program Files'
+  unixpath 'C:\Temp\file.txt'
+
+Exit codes:
+  0  all paths converted successfully
+  1  one or more paths failed, or no args given
+EOF
+}
+
+run_tests() {
+  local pass=0 fail=0
+
+  _check() {
+    local num="$1" desc="$2" ok="$3"
+    if [[ "$ok" == "1" ]]; then
+      echo "✓ Test $num PASS: $desc"
+      pass=$((pass + 1))
+    else
+      echo "✗ Test $num FAIL: $desc"
+      fail=$((fail + 1))
+    fi
+  }
+
+  # Test 1: unixpath 'C:\Windows' → contains "/c/Windows"
+  local r1
+  r1=$(bash "$0" 'C:\Windows' 2>/dev/null || true)
+  [[ "$r1" == *"/c/Windows"* ]] \
+    && _check 1 "unixpath C:\\Windows contains /c/Windows" 1 \
+    || _check 1 "unixpath C:\\Windows contains /c/Windows (got: '$r1')" 0
+
+  # Test 2: unixpath 'C:\Users' → starts with /c/
+  local r2
+  r2=$(bash "$0" 'C:\Users' 2>/dev/null || true)
+  [[ "$r2" == /c/* ]] \
+    && _check 2 "unixpath C:\\Users starts with /c/" 1 \
+    || _check 2 "unixpath C:\\Users starts with /c/ (got: '$r2')" 0
+
+  # Test 3: --help exits 0
+  bash "$0" --help >/dev/null 2>&1 \
+    && _check 3 "--help exits 0" 1 || _check 3 "--help exits 0" 0
+
+  # Test 4: no args exits exactly 1
+  local ec=0; bash "$0" >/dev/null 2>&1 || ec=$?
+  [[ $ec -eq 1 ]] \
+    && _check 4 "no args exits exactly 1 (got $ec)" 1 \
+    || _check 4 "no args exits exactly 1 (got $ec)" 0
+
+  echo ""
+  echo "Results: $pass passed, $fail failed"
+  [[ $fail -eq 0 ]]
+}
+
+main() {
+  if [[ $# -eq 0 ]]; then
+    usage >&2
+    exit 1
+  fi
+
+  case "$1" in
+    --help|-h) usage; exit 0 ;;
+    --test)    run_tests; exit $? ;;
+  esac
+
+  local exit_code=0
+  for p in "$@"; do
+    if out=$(cygpath -u "$p" 2>&1); then
+      echo "$out"
+    else
+      echo "unixpath: error converting '$p': $out" >&2
+      exit_code=1
+    fi
+  done
+  exit $exit_code
+}
+
+main "$@"

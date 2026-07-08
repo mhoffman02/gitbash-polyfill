@@ -1,0 +1,114 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# winpath — Convert Git Bash/Unix paths to Windows paths
+#
+# Usage:
+#   winpath PATH [PATH...]
+#
+# Examples:
+#   winpath ~/bin                → C:\Users\michaelphoffman\bin
+#   winpath ./README.md          → C:\...\README.md
+#   winpath /c/Program\ Files    → C:\Program Files
+#   winpath ~ /tmp               → two paths, one per line
+#
+# Exit codes:
+#   0  all paths converted successfully
+#   1  one or more paths failed, or no args given
+#
+# Tests:
+#   winpath --test
+
+usage() {
+  cat <<'EOF'
+winpath — Convert Git Bash/Unix paths to Windows paths
+
+Usage:
+  winpath PATH [PATH...]
+
+Examples:
+  winpath ~/bin
+  winpath ./README.md
+  winpath /c/Program\ Files
+  winpath ~ /tmp
+
+Exit codes:
+  0  all paths converted successfully
+  1  one or more paths failed, or no args given
+EOF
+}
+
+run_tests() {
+  local pass=0 fail=0
+
+  _check() {
+    local num="$1" desc="$2" ok="$3"
+    if [[ "$ok" == "1" ]]; then
+      echo "✓ Test $num PASS: $desc"
+      pass=$((pass + 1))
+    else
+      echo "✗ Test $num FAIL: $desc"
+      fail=$((fail + 1))
+    fi
+  }
+
+  # Test 1: winpath ~ → non-empty, contains backslash
+  local r1
+  r1=$(bash "$0" ~ 2>/dev/null || true)
+  [[ -n "$r1" && "$r1" == *"\\"* ]] \
+    && _check 1 "winpath ~ returns non-empty path with backslash" 1 \
+    || _check 1 "winpath ~ returns non-empty path with backslash (got: '$r1')" 0
+
+  # Test 2: winpath /c/Windows → contains "Windows"
+  local r2
+  r2=$(bash "$0" /c/Windows 2>/dev/null || true)
+  [[ "$r2" == *"Windows"* ]] \
+    && _check 2 "winpath /c/Windows contains 'Windows'" 1 \
+    || _check 2 "winpath /c/Windows contains 'Windows' (got: '$r2')" 0
+
+  # Test 3: --help exits 0
+  bash "$0" --help >/dev/null 2>&1 \
+    && _check 3 "--help exits 0" 1 || _check 3 "--help exits 0" 0
+
+  # Test 4: no args exits exactly 1
+  local ec=0; bash "$0" >/dev/null 2>&1 || ec=$?
+  [[ $ec -eq 1 ]] \
+    && _check 4 "no args exits exactly 1 (got $ec)" 1 \
+    || _check 4 "no args exits exactly 1 (got $ec)" 0
+
+  # Test 5: path with spaces in HOME
+  local r5
+  r5=$(bash "$0" "$HOME/bin" 2>/dev/null || true)
+  [[ -n "$r5" ]] \
+    && _check 5 "winpath \$HOME/bin returns non-empty" 1 \
+    || _check 5 "winpath \$HOME/bin returns non-empty (got empty)" 0
+
+  echo ""
+  echo "Results: $pass passed, $fail failed"
+  [[ $fail -eq 0 ]]
+}
+
+main() {
+  if [[ $# -eq 0 ]]; then
+    usage >&2
+    exit 1
+  fi
+
+  case "$1" in
+    --help|-h) usage; exit 0 ;;
+    --test)    run_tests; exit $? ;;
+  esac
+
+  local exit_code=0
+  for p in "$@"; do
+    if out=$(cygpath -w "$p" 2>&1); then
+      echo "$out"
+    else
+      echo "winpath: error converting '$p': $out" >&2
+      exit_code=1
+    fi
+  done
+  exit $exit_code
+}
+
+main "$@"

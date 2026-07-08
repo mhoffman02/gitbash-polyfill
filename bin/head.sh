@@ -1,5 +1,5 @@
-#!/bin/bash
-# tail-polyfill.sh - Display last lines of a file
+#!/bin/env bash
+# head-polyfill.sh - Display first lines of a file
 
 lines=10
 files=()
@@ -26,12 +26,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 if [[ ${#files[@]} -eq 0 ]]; then
-    # Use circular buffer to avoid loading entire file into memory
-    awk -v n="$lines" 'NR>n{delete a[NR-n-1]} {a[NR]=$0} END {for(i=NR-n+1;i<=NR;i++) if(i>0) print a[i]}'
+    sed -n "1,${lines}p"
 else
     for file in "${files[@]}"; do
         [[ ${#files[@]} -gt 1 ]] && echo "==> $file <=="
-        # Use circular buffer to avoid loading entire file into memory
-        awk -v n="$lines" 'NR>n{delete a[NR-n-1]} {a[NR]=$0} END {for(i=NR-n+1;i<=NR;i++) if(i>0) print a[i]}' "$file"
+        sed -n "1,${lines}p" "$file"
     done
 fi

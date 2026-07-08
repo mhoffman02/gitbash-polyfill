@@ -413,17 +413,17 @@ Before marking any change complete, execute at least:
 
 ## Included Utility Scripts
 
-This repository includes several cross-platform utility scripts for Git Bash/Windows compatibility:
+This repository includes several cross-platform utility scripts for Git Bash/Windows compatibility in the [`bin/`](bin) directory:
 
 **BASH Tools:**
-- [`head`](head), [`tail`](tail) - Standard text file utilities
+- [`bin/head`](bin/head), [`bin/tail`](bin/tail) - Standard text file utilities
 
 **Python3 Tools:**
-- [`jq`](jq) - JSON processing and filtering
-- [`rg`](rg) - Recursive file search (ripgrep-like) with gitignore support
-- [`tree`](tree) - Directory tree visualization with Unicode box characters
-- [`ctags`](ctags) - Code symbol indexing for 9+ programming languages
-- [`watch`](watch) - Execute command repeatedly at intervals (Unix watch polyfill)
+- [`bin/jq`](bin/jq) - JSON processing and filtering
+- [`bin/rg`](bin/rg) - Recursive file search (ripgrep-like) with gitignore support
+- [`bin/tree`](bin/tree) - Directory tree visualization with Unicode box characters
+- [`bin/ctags`](bin/ctags) - Code symbol indexing for 9+ programming languages
+- [`bin/watch`](bin/watch) - Execute command repeatedly at intervals (Unix watch polyfill)
 
 These tools require no external dependencies and work on locked-down Federal Government systems without admin rights.
 

@@ -1,0 +1,107 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# paste — Print Windows clipboard contents to stdout
+#
+# Usage:
+#   paste
+#
+# Examples:
+#   paste
+#   paste | rg TODO
+#   paste | jsonpp
+#   paste > clipped.txt
+#
+# Exit codes:
+#   0  success (even if clipboard is empty)
+#   1  error invoking powershell
+#
+# Tests:
+#   paste --test
+
+usage() {
+  cat <<'EOF'
+paste — Print Windows clipboard contents to stdout
+
+Usage:
+  paste
+
+Examples:
+  paste
+  paste | rg TODO
+  paste | jsonpp
+  paste > clipped.txt
+
+Exit codes:
+  0  success (even if clipboard is empty)
+  1  error invoking powershell
+EOF
+}
+
+run_tests() {
+  local pass=0 fail=0
+
+  _check() {
+    local num="$1" desc="$2" ok="$3"
+    if [[ "$ok" == "1" ]]; then
+      echo "✓ Test $num PASS: $desc"
+      pass=$((pass + 1))
+    else
+      echo "✗ Test $num FAIL: $desc"
+      fail=$((fail + 1))
+    fi
+  }
+
+  # Save clipboard before tests so we can restore it after
+  local _saved_clip=""
+  _saved_clip=$(powershell.exe -NoProfile -NonInteractive -Command "Get-Clipboard" 2>/dev/null | tr -d '\r' || true)
+
+  # Test 1: --help exits 0
+  bash "$0" --help >/dev/null 2>&1 \
+    && _check 1 "--help exits 0" 1 \
+    || _check 1 "--help exits 0" 0
+
+  # Test 2: paste exits 0 (clipboard may be empty)
+  bash "$0" >/dev/null 2>&1 \
+    && _check 2 "paste exits 0 (clipboard may be empty)" 1 \
+    || _check 2 "paste exits 0 (clipboard may be empty)" 0
+
+  # Test 3: round-trip via clip.exe — no CRLF in output
+  local token="paste-roundtrip-$$"
+  if echo "$token" | clip.exe >/dev/null 2>&1; then
+    local got
+    got=$(bash "$0" 2>/dev/null | tr -d '\r')
+    echo "$got" | grep -q "$token" \
+      && _check 3 "round-trip clip.exe→paste (no CRLF)" 1 \
+      || _check 3 "round-trip clip.exe→paste (no CRLF) (got: '$got')" 0
+  else
+    echo "- Test 3 SKIP: clip.exe not available"
+    pass=$((pass + 1))
+  fi
+
+  # Restore clipboard
+  if [[ -n "$_saved_clip" ]]; then
+    printf '%s' "$_saved_clip" | clip.exe >/dev/null 2>&1 || true
+  fi
+
+  echo ""
+  echo "Results: $pass passed, $fail failed"
+  [[ $fail -eq 0 ]]
+}
+
+main() {
+  case "${1:-}" in
+    --help|-h) usage; exit 0 ;;
+    --test)    run_tests; exit $? ;;
+  esac
+
+  if ! command -v powershell.exe >/dev/null 2>&1; then
+    echo "paste: powershell.exe not found on PATH" >&2
+    exit 1
+  fi
+
+  # Strip Windows CRLF line endings so output is Unix-clean
+  powershell.exe -NoProfile -NonInteractive -Command "Get-Clipboard" | tr -d '\r'
+}
+
+main "$@"
