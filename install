@@ -67,11 +67,20 @@ drylog() { printf '  %s %s\n' "$(dim "[dry-run]")" "$*"; }
 # Build install manifest: all files in bin/ (wrappers + .py + .sh)
 # Excludes nothing — every file in bin/ is a deliverable.
 build_manifest() {
+  if [[ ! -d "$BIN_DIR" ]]; then
+    printf '%s: bin/ directory not found: %s\n' "$(red install)" "$BIN_DIR" >&2
+    exit 2
+  fi
   find "$BIN_DIR" -maxdepth 1 -type f | sort
 }
 
 # ── Uninstall ─────────────────────────────────────────────────────────────────
 do_uninstall() {
+  if [[ ! -d "$DEST" ]]; then
+    log "$(yellow "Nothing to uninstall — $DEST does not exist.")"
+    return
+  fi
+
   log ""
   log "$(bold "Uninstalling gitbash-polyfill from $DEST")"
   log ""
@@ -165,7 +174,17 @@ do_install() {
       log ""
       printf '  Overwrite %s? [y/N/b(ackup+overwrite)/s(kip)] ' "$(bold "$name")"
       local answer
-      read -r answer </dev/tty
+      if [[ ! -t 0 ]]; then
+        # No TTY available (e.g. CI/cron) — default to skip
+        printf '\n  %s  %s (no TTY, skipping)\n' "$(dim "skip")" "$name"
+        skipped=$((skipped + 1))
+        continue
+      fi
+      read -r answer </dev/tty || {
+        printf '\n  %s  %s (read failed, skipping)\n' "$(dim "skip")" "$name"
+        skipped=$((skipped + 1))
+        continue
+      }
       answer="${answer,,}"  # lowercase
 
       case "$answer" in

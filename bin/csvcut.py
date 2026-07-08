@@ -60,13 +60,14 @@ def cut_csv(reader, writer, columns):
         print(red('csvcut: empty input'), file=sys.stderr)
         return 1
 
-    # Resolve column indices in requested order
+    # Resolve column indices in requested order (dict lookup: O(1) vs O(n) per col)
+    header_map = {col: i for i, col in enumerate(header)}
     indices = []
     for col in columns:
-        if col not in header:
+        if col not in header_map:
             print(red(f"csvcut: column '{col}' not found"), file=sys.stderr)
             return 1
-        indices.append(header.index(col))
+        indices.append(header_map[col])
 
     # Write header in requested order
     writer.writerow([header[i] for i in indices])

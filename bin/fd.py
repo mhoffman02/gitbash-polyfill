@@ -132,9 +132,9 @@ def format_result(path, is_dir, args):
             st = os.stat(path)
             size = st.st_size
             mtime = datetime.datetime.fromtimestamp(st.st_mtime).strftime('%Y-%m-%d %H:%M')
-        except OSError:
-            size = 0
-            mtime = '????-??-?? ??:??'
+        except OSError as e:
+            print('fd: {}: {}'.format(path, e.strerror), file=sys.stderr)
+            return None
         display = _colorize(path, is_dir)
         return '{}\t{}\t{}'.format(size, mtime, display)
     else:
@@ -347,11 +347,10 @@ def main():
         for path, is_dir in walk(search_root, args.pattern, args):
             found = True
             line = format_result(path, is_dir, args)
-            sys.stdout.write(line + terminator)
-            if not args.print0:
-                pass  # newline already appended
+            if line is not None:
+                sys.stdout.write(line + terminator)
     except KeyboardInterrupt:
-        sys.exit(1)
+        sys.exit(130)  # standard exit code for SIGINT
 
     sys.exit(0 if found else 1)
 
