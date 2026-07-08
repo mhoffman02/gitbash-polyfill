@@ -1,28 +1,10 @@
-# Environment variables (use .env.sample as template)
-.env
-
-# Test output files
-test-output.txt
-*-output.txt
-
 # Generated tags files
 tags
-
-# Thread conversation files
-.usai/threads/
-
-# Context snapshots
-.usai/context.json
-
-# Node modules
-node_modules/
 
 # OS files
 .DS_Store
 Thumbs.db
 
-# Test coverage reports
-coverage/
-
 # Temporary test files
 test.json
+.env

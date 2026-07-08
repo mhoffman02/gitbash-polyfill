@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+#!/usr/bin/env python
 r"""
 rg - Enhanced recursive file search (ripgrep-like) for Git-Bash
 

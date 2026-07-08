@@ -1,0 +1,253 @@
+#!/usr/bin/env bash
+# install — Copy polyfill scripts from bin/ to ~/bin
+#
+# Usage:
+#   ./install [OPTIONS]
+#
+# Options:
+#   -f, --force       Overwrite all without prompting
+#   -n, --dry-run     Show what would happen, make no changes
+#   -b, --backup      Back up existing files to <file>.bak before overwriting
+#   --uninstall       Remove installed files from ~/bin
+#   --no-audit        Skip running agent-tools-audit after install
+#   -h, --help        Show this help and exit
+#
+# Examples:
+#   ./install                 # interactive: prompt before each overwrite
+#   ./install --force         # overwrite everything silently
+#   ./install --dry-run       # preview only
+#   ./install --backup        # overwrite but keep .bak copies
+#   ./install --uninstall     # remove this toolkit from ~/bin
+
+set -euo pipefail
+
+# ── Colors ────────────────────────────────────────────────────────────────────
+green()  { printf '\033[32m%s\033[0m' "$*"; }
+yellow() { printf '\033[33m%s\033[0m' "$*"; }
+red()    { printf '\033[31m%s\033[0m' "$*"; }
+cyan()   { printf '\033[36m%s\033[0m' "$*"; }
+bold()   { printf '\033[1m%s\033[0m' "$*"; }
+dim()    { printf '\033[2m%s\033[0m' "$*"; }
+
+# ── Defaults ──────────────────────────────────────────────────────────────────
+FORCE=0
+DRY_RUN=0
+BACKUP=0
+UNINSTALL=0
+RUN_AUDIT=1
+DEST="$HOME/bin"
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+BIN_DIR="$SCRIPT_DIR/bin"
+
+# ── Arg parsing ───────────────────────────────────────────────────────────────
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    -f|--force)     FORCE=1 ;;
+    -n|--dry-run)   DRY_RUN=1 ;;
+    -b|--backup)    BACKUP=1 ;;
+    --uninstall)    UNINSTALL=1 ;;
+    --no-audit)     RUN_AUDIT=0 ;;
+    -h|--help)
+      sed -n '2,/^[^#]/{ /^#/{ s/^# \{0,1\}//; p }; /^[^#]/q }' "$0"
+      exit 0
+      ;;
+    *)
+      printf '%s: unknown option: %s\n' "$(red install)" "$1" >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+# ── Helpers ───────────────────────────────────────────────────────────────────
+dry()    { [[ $DRY_RUN -eq 1 ]]; }
+log()    { printf '%s\n' "$*"; }
+drylog() { printf '  %s %s\n' "$(dim "[dry-run]")" "$*"; }
+
+# Build install manifest: all files in bin/ (wrappers + .py + .sh)
+# Excludes nothing — every file in bin/ is a deliverable.
+build_manifest() {
+  find "$BIN_DIR" -maxdepth 1 -type f | sort
+}
+
+# ── Uninstall ─────────────────────────────────────────────────────────────────
+do_uninstall() {
+  log ""
+  log "$(bold "Uninstalling gitbash-polyfill from $DEST")"
+  log ""
+
+  local removed=0 skipped=0
+
+  while IFS= read -r src; do
+    local name
+    name="$(basename "$src")"
+    local dst="$DEST/$name"
+
+    if [[ ! -e "$dst" ]]; then
+      printf '  %s  %s\n' "$(dim "skip")" "$name  $(dim "(not in $DEST)")"
+      skipped=$((skipped + 1))
+      continue
+    fi
+
+    if dry; then
+      drylog "would remove $dst"
+    else
+      rm -f "$dst"
+      printf '  %s  %s\n' "$(red "rm  ")" "$name"
+    fi
+    removed=$((removed + 1))
+  done < <(build_manifest)
+
+  log ""
+  if dry; then
+    log "$(yellow "Dry run — no files removed.") Would remove: $removed, skip: $skipped"
+  else
+    log "$(green "Done.") Removed: $removed, skipped: $skipped"
+  fi
+}
+
+# ── Install ───────────────────────────────────────────────────────────────────
+do_install() {
+  log ""
+  log "$(bold "Installing gitbash-polyfill to $DEST")"
+  [[ $DRY_RUN -eq 1 ]] && log "$(yellow "  Dry-run mode — no files will be changed.")"
+  log ""
+
+  # Ensure destination exists
+  if [[ ! -d "$DEST" ]]; then
+    if dry; then
+      drylog "would create $DEST"
+    else
+      mkdir -p "$DEST"
+      printf '  %s  %s\n' "$(green "mkdir")" "$DEST"
+    fi
+  fi
+
+  local installed=0 skipped=0 overwritten=0 backed_up=0
+
+  while IFS= read -r src; do
+    local name
+    name="$(basename "$src")"
+    local dst="$DEST/$name"
+
+    # ── New file ──────────────────────────────────────────────────────────────
+    if [[ ! -e "$dst" ]]; then
+      if dry; then
+        drylog "would install $name → $DEST/"
+      else
+        cp "$src" "$dst"
+        chmod +x "$dst"
+        printf '  %s  %s\n' "$(green "new ")" "$name"
+      fi
+      installed=$((installed + 1))
+      continue
+    fi
+
+    # ── Identical — skip ──────────────────────────────────────────────────────
+    if cmp -s "$src" "$dst"; then
+      printf '  %s  %s\n' "$(dim "same")" "$(dim "$name")"
+      skipped=$((skipped + 1))
+      continue
+    fi
+
+    # ── Conflict: file exists and differs ────────────────────────────────────
+    if [[ $FORCE -eq 0 ]] && ! dry; then
+      log ""
+      printf '  %s  %s differs from %s\n' "$(yellow "diff")" "$name" "$DEST/"
+
+      # Show a compact diff (suppress errors if diff not available)
+      if command -v diff >/dev/null 2>&1; then
+        diff --unified=2 --label "~/bin/$name (current)" \
+                         --label "bin/$name (new)" \
+                         "$dst" "$src" 2>/dev/null | head -20 || true
+      fi
+
+      log ""
+      printf '  Overwrite %s? [y/N/b(ackup+overwrite)/s(kip)] ' "$(bold "$name")"
+      local answer
+      read -r answer </dev/tty
+      answer="${answer,,}"  # lowercase
+
+      case "$answer" in
+        y|yes)
+          : ;;  # fall through to copy below
+        b|backup)
+          BACKUP=1 ;;  # fall through with backup enabled
+        s|skip|"")
+          printf '  %s  %s\n' "$(dim "skip")" "$name"
+          skipped=$((skipped + 1))
+          continue
+          ;;
+        *)
+          printf '  %s  %s\n' "$(dim "skip")" "$name"
+          skipped=$((skipped + 1))
+          continue
+          ;;
+      esac
+    fi
+
+    # ── Backup if requested ───────────────────────────────────────────────────
+    if [[ $BACKUP -eq 1 ]]; then
+      if dry; then
+        drylog "would backup $dst → ${dst}.bak"
+      else
+        cp "$dst" "${dst}.bak"
+        printf '  %s  %s → %s\n' "$(cyan "bak ")" "$name" "${name}.bak"
+        backed_up=$((backed_up + 1))
+      fi
+    fi
+
+    # ── Copy ──────────────────────────────────────────────────────────────────
+    if dry; then
+      drylog "would overwrite $name → $DEST/"
+    else
+      cp "$src" "$dst"
+      chmod +x "$dst"
+      printf '  %s  %s\n' "$(yellow "over")" "$name"
+    fi
+    overwritten=$((overwritten + 1))
+
+  done < <(build_manifest)
+
+  log ""
+  if dry; then
+    log "$(yellow "Dry run complete.") Would install: $installed, overwrite: $overwritten, skip: $skipped"
+  else
+    local summary="$(green "Done.")"
+    [[ $installed   -gt 0 ]] && summary+=" New: $installed."
+    [[ $overwritten -gt 0 ]] && summary+=" Updated: $overwritten."
+    [[ $backed_up   -gt 0 ]] && summary+=" Backed up: $backed_up."
+    [[ $skipped     -gt 0 ]] && summary+=" Unchanged: $skipped."
+    log "$summary"
+  fi
+}
+
+# ── Audit ─────────────────────────────────────────────────────────────────────
+do_audit() {
+  local audit="$SCRIPT_DIR/agent-tools-audit"
+  if [[ ! -x "$audit" ]]; then
+    log ""
+    log "$(dim "agent-tools-audit not found — skipping verification.")"
+    return
+  fi
+  log ""
+  log "$(bold "Running agent-tools-audit...")"
+  log ""
+  bash "$audit" || true
+}
+
+# ── Main ──────────────────────────────────────────────────────────────────────
+main() {
+  if [[ $UNINSTALL -eq 1 ]]; then
+    do_uninstall
+    exit 0
+  fi
+
+  do_install
+
+  if [[ $DRY_RUN -eq 0 && $RUN_AUDIT -eq 1 ]]; then
+    do_audit
+  fi
+}
+
+main

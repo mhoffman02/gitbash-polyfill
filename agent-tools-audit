@@ -30,7 +30,7 @@ HIGH_PRIORITY=(
   jsonget
 )
 
-SCRIPT_DIR="$HOME/scripts"
+SCRIPT_DIR="$HOME/bin"
 
 PASS=0
 WARN=0
