@@ -1,0 +1,10 @@
+{
+  // Project-local kilo config for gitbash-polyfill.
+  // Global ~/.kilo/kilo.jsonc is loaded first; this file overrides/extends it.
+  // Local settings take precedence over global per Kilo merge rules.
+
+  // Project-specific instructions (loaded in addition to global CLAUDE.md)
+  "instructions": [
+    "CLAUDE.md"
+  ]
+}
