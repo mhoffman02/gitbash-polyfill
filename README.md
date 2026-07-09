@@ -10,11 +10,19 @@ All tools work identically on **Windows 11 (Git Bash)** and **Fedora Linux**.
 
 ### Python3 Polyfills (`bin/`)
 
+Each tool has a `.py` implementation and a thin Bash wrapper that calls `python`.
+
 | Tool | Purpose |
 |------|---------|
 | `rg` | Recursive file search with regex (ripgrep-like) |
 | `tree` | Directory tree visualization |
 | `jq` | JSON processing and filtering |
+| `jsonpp` | Pretty-print JSON with color syntax highlighting |
+| `jsonget` | Extract values from JSON using dotted path notation |
+| `fd` | Fast file finder with pattern matching and extension filtering |
+| `csvcols` | List column names from a CSV file |
+| `csvhead` | Display header and first N rows of a CSV file |
+| `csvcut` | Select and reorder columns from a CSV by name |
 | `ctags` | Code symbol indexing (9+ languages) |
 | `watch` | Execute command repeatedly at intervals |
 | `peek` | Bounded file preview with line numbers |
@@ -44,14 +52,26 @@ All tools work identically on **Windows 11 (Git Bash)** and **Fedora Linux**.
 ## Quick Start
 
 ```bash
-# 1. Copy bin/ scripts to a directory on your PATH
-cp bin/* ~/scripts/
+# 1. Run the install script (copies bin/ to ~/bin, creates ~/bin if needed)
+./install
 
-# 2. Ensure ~/scripts is on PATH (add to ~/.bashrc)
-export PATH="$HOME/scripts:$PATH"
+# 2. Ensure ~/bin is on PATH (add to ~/.bashrc)
+export PATH="$HOME/bin:$PATH"
 
 # 3. Verify
 tool-audit
+
+# 4. Run tests
+./test
+```
+
+### Install Options
+
+```bash
+./install --dry-run     # preview changes without modifying files
+./install --force       # overwrite all without prompting
+./install --backup      # back up existing files before overwriting
+./install --uninstall   # remove installed files from ~/bin
 ```
 
 ---
@@ -62,11 +82,29 @@ tool-audit
 # Search files recursively
 rg TODO src/
 
+# Find files by name pattern
+fd '\.py$' src/
+
 # Directory tree (depth 2)
 tree -L 2
 
 # JSON query
 echo '{"name":"Ada"}' | jq '.name'
+
+# Pretty-print JSON
+cat data.json | jsonpp
+
+# Extract nested JSON value
+jsonget nested.key file.json
+
+# List CSV columns
+csvcols data.csv
+
+# Preview CSV header + first 5 rows
+csvhead -n 5 data.csv
+
+# Select specific CSV columns
+csvcut -c name,email data.csv
 
 # Preview a file (first 20 lines)
 peek README.md
@@ -91,7 +129,7 @@ ctags -R .
 - **Git Bash** (Windows) or bash (Linux)
 - **Python 3** for `.py` tools
   - Windows: expected at `C:\Program Files\Python312\python.exe`
-  - The bash wrappers (`rg`, `tree`, `peek`) auto-detect `python3` or `python` on PATH
+  - Ensure `python` resolves to Python 3 in your PATH (set in `~/.bashrc`)
 
 ---
 
